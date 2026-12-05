@@ -45,6 +45,7 @@ from utils import (
     RELAY_STATE,
     RelayConfig,
     Relays,
+    SgReadyChannel,
     HpItems,
     HeatpumpPowerEstimator as PowerEstimator,
 )
@@ -84,6 +85,10 @@ class HeatPumpControlService(Service):
         self.items = HpItems(self, self._settings)
         self.relays = Relays(self._system, self._settings, count=2,
                              cfg=RelayConfig(required_function=self.REQUIRED_RELAY_FUNCTION))
+        # Chosen at startup only: the heat pump's paths are fixed while this service runs.
+        self.relay: RelayChannel | SgReadyChannel = (
+            SgReadyChannel(self._heatpump) if "/SgReady/Mode" in self._heatpump.values
+            else self.relays[self._relay_index])
 
         self.est_mgr_on = EstimatorManager(
             PowerEstimator,
@@ -139,10 +144,6 @@ class HeatPumpControlService(Service):
     @property
     def state_on(self) -> bool:
         return bool(self.items.state == SERVICE_STATE.ON)
-
-    @property
-    def relay(self) -> RelayChannel:
-        return self.relays[self._relay_index]
 
     @property
     def _can_send_ombc_timer_status(self) -> bool:
@@ -338,7 +339,8 @@ class HeatPumpControlService(Service):
                       writeable=True, onchange=self._on_estimator_settling_time_change,
                       text=lambda v: f"{v:.0f} s"))
 
-        self.add_item(IntegerItem("/Relay", self._relay_index,
+        self.add_item(IntegerItem("/Relay",
+                                  self._relay_index if isinstance(self.relay, RelayChannel) else None,
                                   text=lambda v: f"Relay {v+1}"))
 
         self.add_item(EnumItem("/State", SERVICE_STATE, value=SERVICE_STATE(self.items.state)))
@@ -426,13 +428,19 @@ class HeatPumpControlService(Service):
 
         if isinstance(service, HeatpumpService):
             self._on_heatpump_changed(service, values)
-        elif isinstance(service, SystemService):
+        elif isinstance(service, SystemService) and isinstance(self.relay, RelayChannel):
             self._on_system_changed(service, values)
         elif isinstance(service, SettingsService):
             self._on_settings_changed(service, values)
 
     def _on_heatpump_changed(self, service: HeatpumpService, values: dict):
         update_sysdesc = False
+
+        # before the power update, which picks the estimator by state
+        if "/SgReady/Mode" in values:
+            self._relay_state_changed()
+            if self.s2.ombc_active:
+                self.s2.notify_state_changed(self.state_on)
 
         # power update
         if service.power.valid:
@@ -477,17 +485,20 @@ class HeatPumpControlService(Service):
         if update_sysdesc:
             self.s2.request_system_description()
 
+    def _relay_state_changed(self):
+        prev_state = self.state_on
+        self._refresh_relay_state_from_services()
+        if prev_state != self.state_on:
+            self.est_mgr_on.mark_relay_state_change()
+            self.est_mgr_off.mark_relay_state_change()
+
     def _on_system_changed(self, service: SystemService, values: dict):
         # reflect state/function changes
         st_path = self.relay.state_path()
         fn_path = self.relay.function_path()
 
         if st_path in values:
-            prev_state = self.state_on
-            self._refresh_relay_state_from_services()
-            if prev_state != self.state_on:
-                self.est_mgr_on.mark_relay_state_change()
-                self.est_mgr_off.mark_relay_state_change()
+            self._relay_state_changed()
         elif fn_path in values:
             self._refresh_relay_state_from_services()
 

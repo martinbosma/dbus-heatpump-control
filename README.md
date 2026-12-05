@@ -6,6 +6,7 @@ A Venus OS service that enables **SG-Ready control** for heat pumps, boilers and
 
 - GX device internal relay 2
 - A Victron VM-3P75CT energy meter (for monitoring heatpump power consumption)
+- Or, instead of both, a heat pump whose own D-Bus service publishes its power and `/SgReady/Mode`
 - Integration into [venus-opportunity-loads](https://github.com/victronenergy/venus-opportunity-loads) via S2 over D-Bus
 
 This allows the heat pump to be integrated into energy management via its [SG-Ready](https://www.waermepumpe.de/fileadmin/user_upload/bwp_service/SG_ready/SG_Ready_Interface_1.1.pdf) interface.
@@ -29,6 +30,9 @@ While the interface offers only limited control capabilities, its widespread int
   - GX Relay 2 NO/COM terminals wired to SG-Ready input for "Boost" state of the heat pump
   - GX Relay 2 configured to function `6`
   - "Opportunity Loads" installed and enabled
+
+- Instead of the VM-3P75CT and the relay: a heat pump whose `com.victronenergy.heatpump` service publishes its power and `/SgReady/Mode`
+  - This service then writes `2` (Plus, Operating State 3) for ON and `0` (Normal) for OFF to it, and leaves the relay alone
 
 ## Working principle
 

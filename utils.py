@@ -50,6 +50,7 @@ class HeatpumpService(ObservableService):
         "/Ac/L2/Power",
         "/Ac/L3/Power",
         "/NrOfPhases",
+        "/SgReady/Mode",
     ]
 
     @property
@@ -63,6 +64,10 @@ class HeatpumpService(ObservableService):
     @property
     def phases(self):
         return self.get_value("/NrOfPhases")
+
+    @property
+    def sg_ready_mode(self):
+        return self.get_value("/SgReady/Mode")
 
 
 class SystemService(ObservableService):
@@ -197,6 +202,31 @@ class RelayChannel:
         if not self.controllable:
             raise RuntimeError(f"Relay {self.index} blocked: Function != {self._cfg.required_function}")
         await self._write_state_raw(int(state))
+
+
+class SgReadyChannel:
+    """Switches a heat pump that publishes its SG-Ready mode, in place of a relay."""
+    MODE_NORMAL = 0
+    MODE_BLOCK = 1
+    MODE_PLUS = 2  # SG-Ready Operating State 3, "Recommended ON"
+
+    controllable = True
+
+    def __init__(self, heatpump_service):
+        self._heatpump = heatpump_service
+
+    @property
+    def state(self) -> RELAY_STATE | None:
+        mode = self._heatpump.sg_ready_mode
+        if mode is None:
+            return None
+        return RELAY_STATE.ON if mode > self.MODE_BLOCK else RELAY_STATE.OFF
+
+    # Leave a mode set by others (Block, Max) alone unless the state must change.
+    async def set_state(self, state: RELAY_STATE) -> None:
+        if state != self.state:
+            await self._heatpump.set_value(
+                "/SgReady/Mode", self.MODE_PLUS if state == RELAY_STATE.ON else self.MODE_NORMAL)
 
 
 class Relays:
